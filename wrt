@@ -1,0 +1,823 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  BookOpen, Globe, Languages, Zap, FileText, List, 
+  Target, Type, Layers, Wand2, Check, ChevronRight, 
+  ChevronLeft, Settings, Download, Copy, Save, Key,
+  RefreshCw, Search, X
+} from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+
+// --- Components ---
+
+const Button = ({ children, onClick, variant = 'primary', className = '', disabled = false, icon: Icon }) => {
+  const baseStyle = "px-4 py-2 rounded-lg font-medium transition-all duration-200 flex items-center justify-center gap-2";
+  const variants = {
+    primary: "bg-purple-600 text-white hover:bg-purple-700 disabled:bg-purple-300 shadow-md hover:shadow-lg",
+    secondary: "bg-white text-gray-700 border border-gray-200 hover:bg-gray-50 hover:border-purple-200",
+    ghost: "text-gray-500 hover:text-purple-600 hover:bg-purple-50",
+    outline: "border-2 border-purple-600 text-purple-600 hover:bg-purple-50"
+  };
+
+  return (
+    <button 
+      onClick={onClick} 
+      disabled={disabled}
+      className={`${baseStyle} ${variants[variant]} ${className}`}
+    >
+      {Icon && <Icon size={18} />}
+      {children}
+    </button>
+  );
+};
+
+const Input = ({ label, value, onChange, placeholder, type = "text" }) => (
+  <div className="mb-4">
+    <label className="block text-sm font-semibold text-gray-700 mb-2">{label}</label>
+    <input
+      type={type}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+      className="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-purple-500 focus:ring-2 focus:ring-purple-200 outline-none transition-all"
+    />
+  </div>
+);
+
+const Select = ({ label, value, onChange, options }) => (
+  <div className="mb-4">
+    <label className="block text-sm font-semibold text-gray-700 mb-2">{label}</label>
+    <div className="relative">
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-purple-500 focus:ring-2 focus:ring-purple-200 outline-none appearance-none bg-white transition-all"
+      >
+        {options.map((opt) => (
+          <option key={opt.value} value={opt.value}>{opt.label}</option>
+        ))}
+      </select>
+      <div className="absolute right-3 top-1/2 transform -translate-y-1/2 pointer-events-none text-gray-400">
+        <ChevronRight className="rotate-90" size={16} />
+      </div>
+    </div>
+  </div>
+);
+
+const CardOption = ({ selected, onClick, icon: Icon, title, desc }) => (
+  <div 
+    onClick={onClick}
+    className={`p-4 rounded-xl border-2 cursor-pointer transition-all hover:shadow-md ${
+      selected 
+        ? 'border-purple-500 bg-purple-50 ring-1 ring-purple-500' 
+        : 'border-gray-100 hover:border-purple-200 bg-white'
+    }`}
+  >
+    <div className="flex items-start gap-3">
+      <div className={`p-2 rounded-lg ${selected ? 'bg-purple-200 text-purple-700' : 'bg-gray-100 text-gray-500'}`}>
+        <Icon size={24} />
+      </div>
+      <div>
+        <h3 className={`font-semibold ${selected ? 'text-purple-900' : 'text-gray-900'}`}>{title}</h3>
+        <p className="text-sm text-gray-500 mt-1">{desc}</p>
+      </div>
+    </div>
+  </div>
+);
+
+// --- Main Application ---
+
+export default function NBWriter() {
+  const [apiKey, setApiKey] = useState('');
+  const [showKeyModal, setShowKeyModal] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [currentStep, setCurrentStep] = useState(1);
+  const [generatedContent, setGeneratedContent] = useState(null);
+
+  // Form State
+  const [formData, setFormData] = useState({
+    topic: '',
+    location: 'United States',
+    language: 'English',
+    type: 'Blog Post',
+    references: [],
+    primaryKeyword: '',
+    title: '',
+    secondaryKeywords: [],
+    wordCount: '1000-2000',
+    tone: 'Professional',
+    outline: [],
+    enhancements: {
+      faq: true,
+      humanize: false,
+      cta: false
+    }
+  });
+
+  // Temporary generation states
+  const [suggestedTitles, setSuggestedTitles] = useState([]);
+  const [suggestedKeywords, setSuggestedKeywords] = useState([]);
+  const [suggestedOutline, setSuggestedOutline] = useState([]);
+
+  // Load API Key on mount
+  useEffect(() => {
+    const savedKey = localStorage.getItem('gemini_api_key');
+    if (savedKey) {
+      setApiKey(savedKey);
+      setShowKeyModal(false);
+    }
+  }, []);
+
+  const saveApiKey = (key) => {
+    localStorage.setItem('gemini_api_key', key);
+    setApiKey(key);
+    setShowKeyModal(false);
+  };
+
+  // --- API Interaction ---
+  
+  const callGemini = async (prompt) => {
+    if (!apiKey) {
+      alert("Please enter your API Key first.");
+      setShowKeyModal(true);
+      return null;
+    }
+
+    setLoading(true);
+    try {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }]
+        })
+      });
+
+      const data = await response.json();
+      if (data.error) throw new Error(data.error.message);
+      return data.candidates[0].content.parts[0].text;
+    } catch (error) {
+      console.error("Gemini API Error:", error);
+      alert("Error generating content: " + error.message);
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- Step Logic ---
+
+  const generateTitles = async () => {
+    const prompt = `Generate 5 engaging, SEO-friendly titles for a ${formData.type} about "${formData.topic}". 
+    Target Audience Location: ${formData.location}. 
+    Primary Keyword: ${formData.primaryKeyword}.
+    Return ONLY a JSON array of strings, e.g., ["Title 1", "Title 2"]. No markdown formatting.`;
+    
+    const res = await callGemini(prompt);
+    if (res) {
+      try {
+        const cleanRes = res.replace(/```json|```/g, '').trim();
+        setSuggestedTitles(JSON.parse(cleanRes));
+      } catch (e) {
+        setSuggestedTitles([res]); // Fallback if not JSON
+      }
+    }
+  };
+
+  const generateKeywords = async () => {
+    const prompt = `Suggest 8 secondary SEO keywords for a ${formData.type} about "${formData.topic}" with primary keyword "${formData.primaryKeyword}".
+    Return ONLY a JSON array of strings.`;
+    const res = await callGemini(prompt);
+    if (res) {
+      try {
+        const cleanRes = res.replace(/```json|```/g, '').trim();
+        setSuggestedKeywords(JSON.parse(cleanRes));
+      } catch (e) { console.error(e); }
+    }
+  };
+
+  const generateOutline = async () => {
+    const prompt = `Create a detailed outline for a ${formData.wordCount} word ${formData.type} titled "${formData.title}".
+    Topic: ${formData.topic}.
+    Keywords: ${formData.primaryKeyword}, ${formData.secondaryKeywords.join(', ')}.
+    Tone: ${formData.tone}.
+    Return ONLY a JSON array of objects where each object has a "heading" (string) and "subpoints" (array of strings).`;
+    
+    const res = await callGemini(prompt);
+    if (res) {
+      try {
+        const cleanRes = res.replace(/```json|```/g, '').trim();
+        setSuggestedOutline(JSON.parse(cleanRes));
+      } catch (e) { console.error(e); }
+    }
+  };
+
+  const generateFullArticle = async () => {
+    const outlineStr = suggestedOutline.map(s => `${s.heading}\n${s.subpoints.map(p => `- ${p}`).join('\n')}`).join('\n\n');
+    
+    const prompt = `Write a complete, high-quality ${formData.type} based on the following configuration:
+    
+    Topic: ${formData.topic}
+    Title: ${formData.title}
+    Target Audience: ${formData.location}
+    Language: ${formData.language}
+    Tone: ${formData.tone}
+    Word Count Target: ${formData.wordCount}
+    
+    Primary Keyword: ${formData.primaryKeyword}
+    Secondary Keywords: ${formData.secondaryKeywords.join(', ')}
+    
+    Outline:
+    ${outlineStr}
+    
+    ${formData.enhancements.faq ? 'Include a FAQ section at the end.' : ''}
+    ${formData.enhancements.cta ? 'Include a compelling Call to Action at the end.' : ''}
+    ${formData.enhancements.humanize ? 'Write in a very natural, conversational, human-like style, avoiding AI jargon.' : ''}
+    
+    Format the output in clean Markdown. Use H2 for main sections and H3 for subsections.`;
+
+    const res = await callGemini(prompt);
+    if (res) setGeneratedContent(res);
+  };
+
+  // --- Copy Logic Fix ---
+  const handleCopy = () => {
+    if (!generatedContent) return;
+    
+    // Robust fallback for iframe/restricted environments where navigator.clipboard might be blocked
+    const textArea = document.createElement("textarea");
+    textArea.value = generatedContent;
+    
+    // Ensure it's not visible but part of the DOM
+    textArea.style.position = "fixed";
+    textArea.style.left = "-9999px";
+    textArea.style.top = "0";
+    document.body.appendChild(textArea);
+    
+    textArea.focus();
+    textArea.select();
+    
+    try {
+      const successful = document.execCommand('copy');
+      if (successful) {
+        alert("Copied to clipboard!");
+      } else {
+        throw new Error("Copy command was unsuccessful");
+      }
+    } catch (err) {
+      console.error('Fallback copy failed: ', err);
+      // Try modern API as a last resort, though unlikely to work if execCommand failed in this context
+      if (navigator.clipboard) {
+         navigator.clipboard.writeText(generatedContent)
+           .then(() => alert("Copied to clipboard!"))
+           .catch(e => alert("Failed to copy. Please manually select and copy the text."));
+      } else {
+        alert("Failed to copy. Please manually select and copy the text.");
+      }
+    }
+    
+    document.body.removeChild(textArea);
+  };
+
+  // --- UI Layout ---
+
+  const steps = [
+    { id: 1, label: "Topic & Audience", icon: Globe },
+    { id: 2, label: "Article Type", icon: FileText },
+    { id: 3, label: "References", icon: BookOpen },
+    { id: 4, label: "Primary Keyword", icon: Key },
+    { id: 5, label: "Title", icon: Type },
+    { id: 6, label: "Secondary Keywords", icon: List },
+    { id: 7, label: "Configurations", icon: Settings },
+    { id: 8, label: "Outline", icon: Layers },
+    { id: 9, label: "Enhancements", icon: Wand2 },
+    { id: 10, label: "Article Generation", icon: Check },
+  ];
+
+  const handleNext = () => {
+    if (currentStep < 10) setCurrentStep(currentStep + 1);
+  };
+  
+  const handleBack = () => {
+    if (currentStep > 1) setCurrentStep(currentStep - 1);
+  };
+
+  // --- Step Components ---
+
+  const renderStep = () => {
+    switch(currentStep) {
+      case 1:
+        return (
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <h2 className="text-2xl font-bold text-gray-800">Start Your Article</h2>
+            <Input 
+              label="What do you want to write about?" 
+              placeholder="e.g., The Future of AI in Healthcare"
+              value={formData.topic}
+              onChange={(v) => setFormData({...formData, topic: v})}
+            />
+            <div className="grid grid-cols-2 gap-4">
+              <Select 
+                label="Target Audience Location" 
+                value={formData.location}
+                onChange={(v) => setFormData({...formData, location: v})}
+                options={[
+                  { label: "United States", value: "United States" },
+                  { label: "United Kingdom", value: "United Kingdom" },
+                  { label: "Canada", value: "Canada" },
+                  { label: "Global", value: "Global" },
+                ]}
+              />
+              <Select 
+                label="Article Language" 
+                value={formData.language}
+                onChange={(v) => setFormData({...formData, language: v})}
+                options={[
+                  { label: "English", value: "English" },
+                  { label: "Spanish", value: "Spanish" },
+                  { label: "French", value: "French" },
+                  { label: "German", value: "German" },
+                ]}
+              />
+            </div>
+            <div className="bg-purple-50 p-4 rounded-lg border border-purple-100 text-sm text-purple-800 flex gap-2">
+              <Zap size={16} className="mt-0.5" />
+              <p><strong>Pro Tip:</strong> Be specific with your topic for better results. Instead of "Marketing", try "Digital Marketing Trends for Small Business in 2024".</p>
+            </div>
+          </div>
+        );
+      case 2:
+        return (
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <h2 className="text-2xl font-bold text-gray-800">Select Article Type</h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {[
+                { id: 'Blog Post', icon: FileText, desc: 'Informative and engaging content for your blog.' },
+                { id: 'News Article', icon: Globe, desc: 'Timely updates on current events.' },
+                { id: 'How-to Guide', icon: List, desc: 'Step-by-step instructions and tutorials.' },
+                { id: 'Product Review', icon: Target, desc: 'Detailed analysis of specific products.' },
+              ].map((type) => (
+                <CardOption 
+                  key={type.id}
+                  selected={formData.type === type.id}
+                  onClick={() => setFormData({...formData, type: type.id})}
+                  title={type.id}
+                  desc={type.desc}
+                  icon={type.icon}
+                />
+              ))}
+            </div>
+          </div>
+        );
+      case 3:
+        return (
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <h2 className="text-2xl font-bold text-gray-800">Add References (Context)</h2>
+            <p className="text-gray-500">Paste URLs or notes about competitors you want the AI to be aware of.</p>
+            <div className="space-y-2">
+              <div className="flex gap-2">
+                <input 
+                  type="text" 
+                  placeholder="https://competitor.com/article"
+                  className="flex-1 px-4 py-3 rounded-lg border border-gray-200 outline-none focus:border-purple-500"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      setFormData(prev => ({...prev, references: [...prev.references, e.target.value]}));
+                      e.target.value = '';
+                    }
+                  }}
+                />
+                <Button onClick={() => {}} variant="secondary" icon={Search}>Add</Button>
+              </div>
+              <div className="flex flex-wrap gap-2 mt-4">
+                {formData.references.map((ref, idx) => (
+                  <div key={idx} className="bg-gray-100 px-3 py-1 rounded-full text-sm flex items-center gap-2">
+                    <span className="truncate max-w-[200px]">{ref}</span>
+                    <button onClick={() => {
+                      setFormData(prev => ({...prev, references: prev.references.filter((_, i) => i !== idx)}))
+                    }}><X size={14} /></button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      case 4:
+        return (
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+             <h2 className="text-2xl font-bold text-gray-800">Primary Keyword</h2>
+             <Input 
+              label="What is the main keyword you want to rank for?" 
+              placeholder="e.g., ai writing tools"
+              value={formData.primaryKeyword}
+              onChange={(v) => setFormData({...formData, primaryKeyword: v})}
+            />
+            {formData.topic && !formData.primaryKeyword && (
+               <Button 
+                variant="ghost" 
+                onClick={async () => {
+                  const res = await callGemini(`Suggest 1 best primary SEO keyword for topic: ${formData.topic}. Return ONLY the keyword text.`);
+                  if(res) setFormData({...formData, primaryKeyword: res.trim()});
+                }}
+                icon={Wand2}
+              >
+                 Auto-suggest Keyword
+              </Button>
+            )}
+          </div>
+        );
+      case 5:
+        return (
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <div className="flex justify-between items-center">
+              <h2 className="text-2xl font-bold text-gray-800">Choose a Title</h2>
+              <Button onClick={generateTitles} variant="secondary" icon={RefreshCw} disabled={loading}>
+                {loading ? 'Generating...' : 'Generate Ideas'}
+              </Button>
+            </div>
+            
+            <div className="space-y-3">
+              {suggestedTitles.map((title, idx) => (
+                <div 
+                  key={idx}
+                  onClick={() => setFormData({...formData, title: title})}
+                  className={`p-4 rounded-lg border cursor-pointer transition-all ${
+                    formData.title === title 
+                    ? 'border-purple-500 bg-purple-50 shadow-sm' 
+                    : 'border-gray-200 hover:border-purple-300'
+                  }`}
+                >
+                  <p className="font-medium text-gray-800">{title}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="border-t pt-4">
+              <Input 
+                label="Or write your own" 
+                value={formData.title} 
+                onChange={(v) => setFormData({...formData, title: v})} 
+                placeholder="Enter custom title..."
+              />
+            </div>
+          </div>
+        );
+      case 6:
+        return (
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+             <div className="flex justify-between items-center">
+              <h2 className="text-2xl font-bold text-gray-800">Secondary Keywords</h2>
+              <Button onClick={generateKeywords} variant="secondary" icon={RefreshCw} disabled={loading}>
+                {loading ? 'Analyzing...' : 'Suggest Keywords'}
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {suggestedKeywords.map((kw, idx) => {
+                const isSelected = formData.secondaryKeywords.includes(kw);
+                return (
+                  <button
+                    key={idx}
+                    onClick={() => {
+                      if (isSelected) {
+                        setFormData(prev => ({...prev, secondaryKeywords: prev.secondaryKeywords.filter(k => k !== kw)}));
+                      } else {
+                        setFormData(prev => ({...prev, secondaryKeywords: [...prev.secondaryKeywords, kw]}));
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-full text-sm border transition-all ${
+                      isSelected 
+                      ? 'bg-purple-600 text-white border-purple-600' 
+                      : 'bg-white text-gray-600 border-gray-300 hover:border-purple-400'
+                    }`}
+                  >
+                    {kw} {isSelected && <Check size={12} className="inline ml-1" />}
+                  </button>
+                );
+              })}
+            </div>
+            
+            <p className="text-sm text-gray-500">Selected: {formData.secondaryKeywords.length} keywords</p>
+          </div>
+        );
+      case 7:
+         return (
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <h2 className="text-2xl font-bold text-gray-800">Configurations</h2>
+            
+            <Select 
+              label="Article Length" 
+              value={formData.wordCount}
+              onChange={(v) => setFormData({...formData, wordCount: v})}
+              options={[
+                { label: "Short (500-1000 words)", value: "500-1000" },
+                { label: "Standard (1000-2000 words)", value: "1000-2000" },
+                { label: "Long Form (2000-3000 words)", value: "2000-3000" },
+                { label: "Pillar Content (3000+ words)", value: "3000-5000" },
+              ]}
+            />
+            
+            <Select 
+              label="Tone of Voice" 
+              value={formData.tone}
+              onChange={(v) => setFormData({...formData, tone: v})}
+              options={[
+                { label: "Professional", value: "Professional" },
+                { label: "Casual & Friendly", value: "Casual" },
+                { label: "Authoritative", value: "Authoritative" },
+                { label: "Enthusiastic", value: "Enthusiastic" },
+                { label: "Witty", value: "Witty" },
+              ]}
+            />
+          </div>
+        );
+      case 8:
+        return (
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+             <div className="flex justify-between items-center">
+              <h2 className="text-2xl font-bold text-gray-800">Review Outline</h2>
+              <Button onClick={generateOutline} variant="secondary" icon={RefreshCw} disabled={loading}>
+                {suggestedOutline.length > 0 ? 'Regenerate' : 'Generate Outline'}
+              </Button>
+            </div>
+
+            {suggestedOutline.length === 0 && !loading && (
+              <div className="text-center py-12 bg-gray-50 rounded-lg border border-dashed border-gray-300">
+                <Layers className="mx-auto text-gray-300 mb-3" size={48} />
+                <p className="text-gray-500">Click generate to build your article structure</p>
+              </div>
+            )}
+
+            <div className="space-y-4">
+              {suggestedOutline.map((section, idx) => (
+                <div key={idx} className="bg-white border border-gray-200 rounded-lg p-4 hover:shadow-sm">
+                  <div className="flex items-center gap-3 mb-2">
+                    <span className="bg-purple-100 text-purple-700 text-xs font-bold px-2 py-1 rounded">H2</span>
+                    <input 
+                      value={section.heading} 
+                      onChange={(e) => {
+                        const newOutline = [...suggestedOutline];
+                        newOutline[idx].heading = e.target.value;
+                        setSuggestedOutline(newOutline);
+                      }}
+                      className="font-semibold text-gray-800 w-full outline-none focus:text-purple-700"
+                    />
+                  </div>
+                  <ul className="pl-12 space-y-1">
+                    {section.subpoints.map((point, pIdx) => (
+                       <li key={pIdx} className="text-sm text-gray-600 flex items-center gap-2">
+                         <span className="w-1.5 h-1.5 rounded-full bg-gray-300"></span>
+                         <input 
+                           value={point}
+                           onChange={(e) => {
+                             const newOutline = [...suggestedOutline];
+                             newOutline[idx].subpoints[pIdx] = e.target.value;
+                             setSuggestedOutline(newOutline);
+                           }}
+                           className="w-full outline-none focus:text-gray-900 bg-transparent"
+                         />
+                       </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      case 9:
+        return (
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <h2 className="text-2xl font-bold text-gray-800">Enhancements</h2>
+            <div className="grid grid-cols-1 gap-4">
+              <div 
+                className={`p-4 border rounded-xl flex items-center justify-between cursor-pointer ${formData.enhancements.faq ? 'border-purple-500 bg-purple-50' : 'border-gray-200'}`}
+                onClick={() => setFormData(prev => ({...prev, enhancements: {...prev.enhancements, faq: !prev.enhancements.faq}}))}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="p-2 bg-blue-100 text-blue-600 rounded-lg"><BookOpen size={20} /></div>
+                  <div>
+                    <h3 className="font-semibold">Include FAQ Section</h3>
+                    <p className="text-sm text-gray-500">Adds commonly asked questions to boost SEO.</p>
+                  </div>
+                </div>
+                <div className={`w-6 h-6 rounded-full border flex items-center justify-center ${formData.enhancements.faq ? 'bg-purple-600 border-purple-600' : 'border-gray-300'}`}>
+                  {formData.enhancements.faq && <Check size={14} className="text-white" />}
+                </div>
+              </div>
+
+              <div 
+                className={`p-4 border rounded-xl flex items-center justify-between cursor-pointer ${formData.enhancements.humanize ? 'border-purple-500 bg-purple-50' : 'border-gray-200'}`}
+                onClick={() => setFormData(prev => ({...prev, enhancements: {...prev.enhancements, humanize: !prev.enhancements.humanize}}))}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="p-2 bg-green-100 text-green-600 rounded-lg"><Zap size={20} /></div>
+                  <div>
+                    <h3 className="font-semibold">Humanize Content (Beta)</h3>
+                    <p className="text-sm text-gray-500">More conversational tone, less robotic.</p>
+                  </div>
+                </div>
+                <div className={`w-6 h-6 rounded-full border flex items-center justify-center ${formData.enhancements.humanize ? 'bg-purple-600 border-purple-600' : 'border-gray-300'}`}>
+                  {formData.enhancements.humanize && <Check size={14} className="text-white" />}
+                </div>
+              </div>
+
+               <div 
+                className={`p-4 border rounded-xl flex items-center justify-between cursor-pointer ${formData.enhancements.cta ? 'border-purple-500 bg-purple-50' : 'border-gray-200'}`}
+                onClick={() => setFormData(prev => ({...prev, enhancements: {...prev.enhancements, cta: !prev.enhancements.cta}}))}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="p-2 bg-orange-100 text-orange-600 rounded-lg"><Target size={20} /></div>
+                  <div>
+                    <h3 className="font-semibold">Call to Action</h3>
+                    <p className="text-sm text-gray-500">Drive user conversion at the end.</p>
+                  </div>
+                </div>
+                <div className={`w-6 h-6 rounded-full border flex items-center justify-center ${formData.enhancements.cta ? 'bg-purple-600 border-purple-600' : 'border-gray-300'}`}>
+                  {formData.enhancements.cta && <Check size={14} className="text-white" />}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      case 10:
+        return (
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 h-full flex flex-col">
+            <h2 className="text-2xl font-bold text-gray-800">Final Article</h2>
+            
+            {!generatedContent ? (
+               <div className="flex-1 flex flex-col items-center justify-center text-center p-12 bg-gray-50 rounded-xl border border-dashed border-gray-300">
+                  <Wand2 size={64} className="text-purple-400 mb-6" />
+                  <h3 className="text-xl font-bold text-gray-800 mb-2">Ready to Write?</h3>
+                  <p className="text-gray-500 max-w-md mb-8">
+                    We have all the data needed to generate a high-quality {formData.type} about "{formData.topic}".
+                  </p>
+                  <Button onClick={generateFullArticle} className="w-48 py-3 text-lg" disabled={loading}>
+                    {loading ? 'Writing Magic...' : 'Generate Article'}
+                  </Button>
+               </div>
+            ) : (
+              <div className="flex-1 flex flex-col h-[600px]">
+                <div className="flex justify-end gap-2 mb-4">
+                  <Button variant="secondary" icon={Copy} onClick={handleCopy}>Copy</Button>
+                  <Button variant="secondary" icon={Download} onClick={() => {
+                    const blob = new Blob([generatedContent], { type: 'text/markdown' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${formData.title.replace(/\s+/g, '_').toLowerCase()}.md`;
+                    a.click();
+                  }}>Download MD</Button>
+                </div>
+                <div className="flex-1 overflow-y-auto bg-white border border-gray-200 p-8 rounded-xl shadow-sm prose max-w-none">
+                  <ReactMarkdown>{generatedContent}</ReactMarkdown>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50 font-sans text-gray-900 flex flex-col md:flex-row">
+      
+      {/* API Key Modal */}
+      {showKeyModal && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl p-8 max-w-md w-full">
+            <div className="flex items-center justify-center w-12 h-12 bg-purple-100 rounded-full text-purple-600 mb-4 mx-auto">
+              <Key size={24} />
+            </div>
+            <h2 className="text-2xl font-bold text-center mb-2">Welcome to NBWriter</h2>
+            <p className="text-center text-gray-500 mb-6">Enter your Google Gemini API Key to start writing. Your key is stored locally in your browser.</p>
+            <input
+              type="password"
+              placeholder="Paste API Key here (starts with AIza...)"
+              className="w-full px-4 py-3 border rounded-lg mb-4 focus:ring-2 focus:ring-purple-500 outline-none"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+            />
+            <Button onClick={() => saveApiKey(apiKey)} className="w-full" disabled={!apiKey}>
+              Save & Start Writing
+            </Button>
+            <p className="text-xs text-center text-gray-400 mt-4">
+              Don't have a key? <a href="https://aistudio.google.com/app/apikey" target="_blank" className="underline hover:text-purple-600">Get one here</a>.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Sidebar Navigation */}
+      <aside className="w-full md:w-80 bg-white border-r border-gray-200 flex-shrink-0 flex flex-col h-screen sticky top-0 overflow-hidden">
+        <div className="p-6 border-b border-gray-100">
+          <div className="flex items-center gap-2 text-purple-700 font-bold text-xl">
+            <div className="w-8 h-8 bg-purple-600 rounded-lg flex items-center justify-center text-white">
+              <span className="font-serif italic">NB</span>
+            </div>
+            NBWriter
+          </div>
+          <p className="text-xs text-gray-400 mt-1">AI Article Writer 6 Clone</p>
+        </div>
+
+        <div className="flex-1 overflow-y-auto py-4 px-3 space-y-1 custom-scrollbar">
+          {steps.map((step, index) => {
+            const isActive = currentStep === step.id;
+            const isCompleted = currentStep > step.id;
+            const StepIcon = step.icon;
+
+            return (
+              <button
+                key={step.id}
+                onClick={() => isCompleted && setCurrentStep(step.id)}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm transition-all ${
+                  isActive 
+                    ? 'bg-purple-50 text-purple-700 font-semibold shadow-sm ring-1 ring-purple-200' 
+                    : isCompleted 
+                      ? 'text-gray-600 hover:bg-gray-50' 
+                      : 'text-gray-400 cursor-not-allowed'
+                }`}
+                disabled={!isCompleted && !isActive}
+              >
+                <div className={`w-6 h-6 flex items-center justify-center rounded-full text-xs border ${
+                  isActive 
+                    ? 'border-purple-600 bg-purple-600 text-white' 
+                    : isCompleted 
+                      ? 'border-green-500 bg-green-500 text-white' 
+                      : 'border-gray-300 bg-gray-50'
+                }`}>
+                  {isCompleted ? <Check size={12} /> : step.id}
+                </div>
+                <span>{step.label}</span>
+                {isActive && <ChevronRight size={14} className="ml-auto" />}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="p-4 border-t border-gray-100 bg-gray-50">
+           <div className="flex items-center gap-2 text-xs text-gray-500">
+             <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
+             API Connected
+           </div>
+           <button onClick={() => setShowKeyModal(true)} className="text-xs text-purple-600 hover:underline mt-1">
+             Change API Key
+           </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="flex-1 flex flex-col h-screen overflow-hidden">
+        {/* Header */}
+        <header className="h-16 border-b border-gray-200 bg-white flex items-center justify-between px-8 flex-shrink-0">
+          <div className="flex items-center gap-2 text-sm text-gray-500">
+            <span>Draft 1</span>
+            <span className="text-gray-300">/</span>
+            <span className="font-medium text-gray-900">{formData.topic || 'Untitled Project'}</span>
+          </div>
+          <div className="flex items-center gap-3">
+             <Button variant="ghost" onClick={() => setCurrentStep(10)}>Skip to end</Button>
+          </div>
+        </header>
+
+        {/* Workspace */}
+        <div className="flex-1 overflow-y-auto p-4 md:p-12 bg-gray-50">
+          <div className="max-w-4xl mx-auto bg-white rounded-2xl shadow-sm border border-gray-200 p-8 min-h-[500px]">
+             {renderStep()}
+          </div>
+        </div>
+
+        {/* Footer Navigation */}
+        <footer className="h-20 bg-white border-t border-gray-200 flex items-center justify-between px-8 flex-shrink-0">
+          <Button 
+            variant="secondary" 
+            onClick={handleBack} 
+            disabled={currentStep === 1}
+            icon={ChevronLeft}
+          >
+            Back
+          </Button>
+
+          <div className="flex items-center gap-4">
+            {currentStep < 10 && (
+              <span className="text-sm text-purple-600 cursor-pointer hover:underline" onClick={() => {
+                // "Pick for me" logic simulation - in real app, triggers specific AI function for current step
+                if(currentStep === 5) generateTitles();
+                if(currentStep === 6) generateKeywords();
+                if(currentStep === 8) generateOutline();
+              }}>
+                Pick for me ✨
+              </span>
+            )}
+            
+            {currentStep < 10 && (
+               <Button onClick={handleNext} className="w-32">
+                 Continue
+               </Button>
+            )}
+          </div>
+        </footer>
+      </main>
+    </div>
+  );
+}
